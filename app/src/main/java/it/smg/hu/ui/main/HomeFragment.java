@@ -19,6 +19,7 @@ import it.smg.hu.R;
 import it.smg.hu.config.Settings;
 import it.smg.hu.manager.ConnectionManager;
 import it.smg.hu.manager.ConnectionState;
+import it.smg.hu.manager.HomeAction;
 import it.smg.hu.manager.USBManager;
 import it.smg.hu.manager.WIFIManager;
 import it.smg.hu.service.ODAService;
@@ -44,7 +45,6 @@ public class HomeFragment extends Fragment {
     private USBManager usbManager_;
     private WIFIManager wifiManager_;
     private LocalBroadcastManager broadcasts_;
-    private ConnectionState renderedState_;
     private boolean darkTheme_;
 
     private final BroadcastReceiver receiver_ = new BroadcastReceiver() {
@@ -140,26 +140,43 @@ public class HomeFragment extends Fragment {
         }
     }
 
+    private HomeAction actionFor(ConnectionState state, String mode) {
+        return HomeAction.of(state, mode, usbManager_ != null && usbManager_.aoapDevice() != null);
+    }
+
     private void retryConnection() {
-        String mode = ConnectionManager.instance().mode();
-        if (ODAService.MODE_USB.equals(mode) && usbManager_ != null
-                && (renderedState_ == ConnectionState.ERROR || usbManager_.aoapDevice() == null)) {
-            // Recovery only prepares a fresh USB transport.  Starting a new
-            // PlayerActivity before that preparation completes races the prior
-            // TLS teardown and produces SSL_READ(5).
-            usbManager_.recoverConnection();
-        } else if (renderedState_ == ConnectionState.ERROR && mode != null) {
-            // Move a Wi-Fi retry back to a startable state explicitly. ERROR is
-            // otherwise blocked by ConnectionPolicy to prevent accidental
-            // overlapping sessions from widgets or duplicate taps.
-            ConnectionManager.instance().prepareRetry(mode,
-                    ODAService.MODE_WIFI.equals(mode)
-                            ? getString(R.string.connection_wifi_connecting)
-                            : getString(R.string.connection_usb_connecting));
-            ((MainActivity) requireActivity()).startConnectionManually(mode);
-        } else if (mode != null && (!ODAService.MODE_USB.equals(mode)
-                || (usbManager_ != null && usbManager_.aoapDevice() != null))) {
-            ((MainActivity) requireActivity()).startConnectionManually(mode);
+        ConnectionManager connection = ConnectionManager.instance();
+        String mode = connection.mode();
+        switch (actionFor(connection.state(), mode)) {
+            case ALLOW_USB:
+                connection.userRequestedPermission();
+                if (usbManager_ != null) {
+                    usbManager_.requestUsbAccess();
+                }
+                break;
+            case RECOVER_USB:
+                // Recovery only prepares a fresh USB transport.  Starting a new
+                // PlayerActivity before that preparation completes races the prior
+                // TLS teardown and produces SSL_READ(5).
+                connection.userRequestedStart();
+                if (usbManager_ != null) {
+                    usbManager_.recoverConnectionByUser();
+                }
+                break;
+            case RETRY:
+                // Move a Wi-Fi retry back to a startable state explicitly. ERROR is
+                // otherwise blocked by ConnectionPolicy to prevent accidental
+                // overlapping sessions from widgets or duplicate taps.
+                connection.userRequestedStart();
+                connection.prepareRetry(mode, getString(R.string.connection_wifi_connecting));
+                ((MainActivity) requireActivity()).startConnectionManually(mode);
+                break;
+            case START:
+                connection.userRequestedStart();
+                ((MainActivity) requireActivity()).startConnectionManually(mode);
+                break;
+            default:
+                break;
         }
     }
 
@@ -209,18 +226,11 @@ public class HomeFragment extends Fragment {
     }
 
     private void renderState(ConnectionState state, String message, String mode) {
-        renderedState_ = state;
-        boolean loading = state == ConnectionState.PERMISSION_PENDING
-                || state == ConnectionState.AOAP_SWITCHING || state == ConnectionState.CONNECTING
-                || state == ConnectionState.DISCONNECTING;
-        boolean manualStartAvailable = state != ConnectionState.ERROR && mode != null
-                && ConnectionManager.instance().isManualStartAllowed();
-        retryButton_.setVisibility(state == ConnectionState.ERROR || manualStartAvailable || loading
-                ? View.VISIBLE : View.GONE);
-        retryButton_.setEnabled(!loading);
-        retryButton_.setText(loading ? R.string.home_loading
-                : (state == ConnectionState.ERROR && ODAService.MODE_USB.equals(mode)
-                ? R.string.home_recover_usb : (state == ConnectionState.ERROR ? R.string.home_retry : R.string.home_start)));
+        HomeAction action = actionFor(state, mode);
+        boolean ready = action == HomeAction.START;
+        retryButton_.setVisibility(action == HomeAction.NONE ? View.GONE : View.VISIBLE);
+        retryButton_.setEnabled(action != HomeAction.LOADING);
+        retryButton_.setText(labelFor(action));
         String detail = state == ConnectionState.ERROR ? message : null;
         int badge = darkTheme_ ? R.drawable.status_badge_idle : R.drawable.status_badge_idle_light;
         int badgeTextColor = darkTheme_ ? R.color.oda_text_primary : R.color.home_light_text_primary;
@@ -231,6 +241,16 @@ public class HomeFragment extends Fragment {
                 statusBadge_.setText(R.string.home_status_permission);
                 statusTitle_.setText(R.string.home_permission_title);
                 detail = fallback(detail, R.string.home_permission_detail);
+                break;
+            case USB_PERMISSION_NEEDED:
+                statusBadge_.setText(R.string.home_status_permission);
+                statusTitle_.setText(R.string.home_permission_needed_title);
+                detail = getString(R.string.home_permission_needed_detail);
+                break;
+            case USB_LOST:
+                statusBadge_.setText(R.string.home_status_waiting);
+                statusTitle_.setText(R.string.home_usb_lost_title);
+                detail = getString(R.string.home_usb_lost_detail);
                 break;
             case AOAP_SWITCHING:
                 statusBadge_.setText(R.string.home_status_connecting);
@@ -269,11 +289,11 @@ public class HomeFragment extends Fragment {
                 break;
             case IDLE:
             default:
-                statusBadge_.setText(manualStartAvailable
+                statusBadge_.setText(ready
                         ? R.string.home_status_ready : R.string.home_status_waiting);
-                statusTitle_.setText(manualStartAvailable
+                statusTitle_.setText(ready
                         ? R.string.home_ready_title : R.string.home_waiting_title);
-                detail = fallback(detail, manualStartAvailable
+                detail = fallback(detail, ready
                         ? R.string.home_ready_detail : R.string.home_waiting_detail);
                 break;
         }
@@ -283,6 +303,21 @@ public class HomeFragment extends Fragment {
         statusDetail_.setText(detail);
         if (ODAService.MODE_USB.equals(mode) && usbManager_ != null && usbManager_.aoapDevice() != null) {
             usbStatus_.setText(R.string.home_usb_ready);
+        }
+    }
+
+    private static int labelFor(HomeAction action) {
+        switch (action) {
+            case LOADING:
+                return R.string.home_loading;
+            case RECOVER_USB:
+                return R.string.home_recover_usb;
+            case RETRY:
+                return R.string.home_retry;
+            case ALLOW_USB:
+                return R.string.home_allow_usb;
+            default:
+                return R.string.home_start;
         }
     }
 

@@ -5,6 +5,8 @@ import android.content.Intent;
 
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
+import it.smg.libs.common.Log;
+
 /** Coordinates USB and Wi-Fi session state for the activities and foreground service. */
 public final class ConnectionManager {
     public static final String ACTION_STATE_CHANGED = "it.smg.hu.CONNECTION_STATE_CHANGED";
@@ -12,11 +14,14 @@ public final class ConnectionManager {
     public static final String EXTRA_MODE = "mode";
     public static final String EXTRA_MESSAGE = "message";
 
+    private static final String TAG = "ConnectionManager";
+
     private static ConnectionManager instance_;
 
     private final ConnectionPolicy policy_ = new ConnectionPolicy();
     private final LocalBroadcastManager broadcastManager_;
     private String lastMessage_;
+    private ConnectionState publishedState_ = ConnectionState.IDLE;
 
     private ConnectionManager(Context context) {
         broadcastManager_ = LocalBroadcastManager.getInstance(context.getApplicationContext());
@@ -52,19 +57,67 @@ public final class ConnectionManager {
     public synchronized void transportAvailable(String mode, String message) {
         if (policy_.transportAvailable(mode)) {
             publish(message);
+        } else {
+            logIgnored("transportAvailable " + mode);
         }
     }
 
     public synchronized void usbReady(String message) {
         if (policy_.usbReady()) {
             publish(message);
+        } else {
+            logIgnored("usbReady");
         }
     }
 
     public synchronized void prepareRetry(String mode, String message) {
         if (policy_.prepareRetry(mode)) {
             publish(message);
+        } else {
+            logIgnored("prepareRetry " + mode);
         }
+    }
+
+    public synchronized void usbPermissionNeeded(String message) {
+        if (policy_.usbPermissionNeeded()) {
+            publish(message);
+        } else {
+            logIgnored("usbPermissionNeeded");
+        }
+    }
+
+    public synchronized void usbDeviceLost(String message) {
+        if (policy_.usbDeviceLost()) {
+            publish(message);
+        } else {
+            logIgnored("usbDeviceLost");
+        }
+    }
+
+    public synchronized void androidAutoQuit(String message) {
+        policy_.androidAutoQuit();
+        publish(message);
+    }
+
+    public synchronized boolean consumeAutoStart() {
+        return policy_.consumeAutoStart();
+    }
+
+    public synchronized void userRequestedStart() {
+        policy_.userRequestedStart();
+    }
+
+    public synchronized void userRequestedPermission() {
+        policy_.userRequestedPermission();
+    }
+
+    public synchronized boolean claimSslRecovery() {
+        return policy_.claimSslRecovery();
+    }
+
+    /** Re-renders listeners after the accessory handle changed without a state transition. */
+    public synchronized void refresh() {
+        publish(lastMessage_);
     }
 
     public synchronized void permissionPending(String message) {
@@ -104,6 +157,7 @@ public final class ConnectionManager {
 
     public synchronized void detached(String mode, String message) {
         if (mode != null && policy_.mode() != null && !mode.equals(policy_.mode())) {
+            logIgnored("detached " + mode);
             return;
         }
         detached(message);
@@ -119,7 +173,14 @@ public final class ConnectionManager {
         publish(message);
     }
 
+    private void logIgnored(String call) {
+        if (Log.isInfo()) Log.i(TAG, "ignored " + call + " in " + policy_.state() + " mode=" + policy_.mode());
+    }
+
     private void publish(String message) {
+        if (Log.isInfo()) Log.i(TAG, "state " + publishedState_ + " -> " + policy_.state()
+                + " mode=" + policy_.mode() + " reason=" + message);
+        publishedState_ = policy_.state();
         lastMessage_ = message;
         Intent intent = new Intent(ACTION_STATE_CHANGED);
         intent.putExtra(EXTRA_STATE, policy_.state().name());

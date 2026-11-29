@@ -209,4 +209,114 @@ public class ConnectionPolicyTest {
         assertEquals("modeUSB", policy.mode());
         assertTrue(policy.isManualStartAllowed());
     }
+
+    @Test
+    public void lostAndPermissionStatesAcceptANewUsbAttach() {
+        ConnectionPolicy policy = new ConnectionPolicy();
+        policy.usbReady();
+        assertTrue(policy.usbDeviceLost());
+        assertEquals(ConnectionState.USB_LOST, policy.state());
+        assertFalse(policy.isManualStartAllowed());
+        assertTrue(policy.transportAvailable("modeUSB"));
+        assertEquals(ConnectionState.IDLE, policy.state());
+
+        policy.usbDeviceLost();
+        assertTrue(policy.usbReady());
+        assertEquals(ConnectionState.IDLE, policy.state());
+
+        policy.usbDeviceLost();
+        assertTrue(policy.transportAvailable("modeWifi"));
+        assertEquals("modeWifi", policy.mode());
+
+        assertTrue(policy.usbPermissionNeeded());
+        assertEquals(ConnectionState.USB_PERMISSION_NEEDED, policy.state());
+        assertFalse(policy.isManualStartAllowed());
+        assertFalse(policy.transportAvailable("modeWifi"));
+        assertTrue(policy.transportAvailable("modeUSB"));
+
+        policy.usbPermissionNeeded();
+        assertTrue(policy.usbReady());
+        assertEquals(ConnectionState.IDLE, policy.state());
+    }
+
+    @Test
+    public void losingThePhoneDuringASessionDoesNotShowTheLostScreen() {
+        ConnectionPolicy policy = new ConnectionPolicy();
+        policy.connecting("modeUSB");
+        assertFalse(policy.usbPermissionNeeded());
+        policy.active();
+        assertTrue(policy.usbDeviceLost());
+        assertEquals(ConnectionState.IDLE, policy.state());
+        assertEquals(null, policy.mode());
+    }
+
+    @Test
+    public void usbLossDoesNotReplaceAWifiState() {
+        ConnectionPolicy policy = new ConnectionPolicy();
+        policy.transportAvailable("modeWifi");
+        assertFalse(policy.usbDeviceLost());
+        assertEquals("modeWifi", policy.mode());
+        assertEquals(ConnectionState.IDLE, policy.state());
+    }
+
+    @Test
+    public void readyAccessoryArmsAutoStartOnce() {
+        ConnectionPolicy policy = new ConnectionPolicy();
+        assertFalse(policy.consumeAutoStart());
+
+        policy.usbReady();
+        assertTrue(policy.consumeAutoStart());
+        assertFalse(policy.consumeAutoStart());
+
+        policy.usbReady();
+        policy.usbDeviceLost();
+        assertFalse(policy.consumeAutoStart());
+        policy.transportAvailable("modeUSB");
+        assertFalse(policy.consumeAutoStart());
+    }
+
+    @Test
+    public void leavingAndroidAutoBlocksAutoStartUntilTheUserTaps() {
+        ConnectionPolicy policy = new ConnectionPolicy();
+        policy.usbReady();
+        policy.userExited();
+        policy.usbDeviceLost();
+        policy.usbReady();
+        assertFalse(policy.consumeAutoStart());
+
+        policy.userRequestedPermission();
+        policy.usbReady();
+        assertFalse(policy.consumeAutoStart());
+
+        policy.userRequestedStart();
+        policy.usbReady();
+        assertTrue(policy.consumeAutoStart());
+
+        policy.androidAutoQuit();
+        policy.usbDeviceLost();
+        policy.usbReady();
+        assertFalse(policy.consumeAutoStart());
+
+        policy.userRequestedStart();
+        policy.usbReady();
+        assertTrue(policy.consumeAutoStart());
+    }
+
+    @Test
+    public void secondConsecutiveSslFailureDoesNotRecoverAgain() {
+        ConnectionPolicy policy = new ConnectionPolicy();
+        assertTrue(policy.claimSslRecovery());
+        policy.switchingToAoap();
+        policy.usbReady();
+        policy.connecting("modeUSB");
+        policy.active();
+        assertFalse(policy.claimSslRecovery());
+
+        policy.userRequestedStart();
+        assertTrue(policy.claimSslRecovery());
+        policy.userRequestedPermission();
+        assertTrue(policy.claimSslRecovery());
+        policy.usbDeviceLost();
+        assertTrue(policy.claimSslRecovery());
+    }
 }

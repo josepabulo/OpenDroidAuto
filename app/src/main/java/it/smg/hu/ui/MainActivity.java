@@ -50,9 +50,12 @@ public class MainActivity extends FragmentActivity {
             if (ConnectionManager.ACTION_STATE_CHANGED.equals(action)) {
                 String state = intent.getStringExtra(ConnectionManager.EXTRA_STATE);
                 if (ConnectionState.ERROR.name().equals(state) || ConnectionState.IDLE.name().equals(state)
-                        || ConnectionState.EXITED.name().equals(state)) {
+                        || ConnectionState.EXITED.name().equals(state)
+                        || ConnectionState.USB_LOST.name().equals(state)
+                        || ConnectionState.USB_PERMISSION_NEEDED.name().equals(state)) {
                     playerLaunchPending_ = false;
                 }
+                startAutomaticallyIfPending();
             }
         }
     };
@@ -98,6 +101,18 @@ public class MainActivity extends FragmentActivity {
         }
 
         isActive_ = true;
+        startAutomaticallyIfPending();
+    }
+
+    // The pending start is only consumed when the player can really open, so it is never lost.
+    private void startAutomaticallyIfPending() {
+        if (!isActive_ || playerLaunchPending_ || PlayerActivity.isActive()
+                || usbManager_ == null || usbManager_.aoapDevice() == null) {
+            return;
+        }
+        if (ConnectionManager.instance().consumeAutoStart()) {
+            startConnectionManually(ODAService.MODE_USB);
+        }
     }
 
     @Override

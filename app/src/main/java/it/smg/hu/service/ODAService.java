@@ -550,7 +550,7 @@ public class ODAService extends Service implements IAndroidAutoEntityEventHandle
             if (shutdownRequested_) {
                 ConnectionManager.instance().userExited(getString(R.string.connection_user_stopped));
             } else {
-                ConnectionManager.instance().detached(getString(R.string.connection_session_ended));
+                ConnectionManager.instance().androidAutoQuit(getString(R.string.connection_session_ended));
             }
             stop();
         });
@@ -566,7 +566,8 @@ public class ODAService extends Service implements IAndroidAutoEntityEventHandle
                 stop();
                 return;
             }
-            if ("SSL_NOT_ACTIVE".equals(error) && MODE_USB.equals(currentMode_)) {
+            if ("SSL_NOT_ACTIVE".equals(error) && MODE_USB.equals(currentMode_)
+                    && ConnectionManager.instance().claimSslRecovery()) {
                 if (Log.isWarn()) Log.w(TAG, "stale USB AOAP session detected before TLS handshake; recovering USB automatically");
                 autoRecoverUsb_ = true;
                 errorQuit_ = false;

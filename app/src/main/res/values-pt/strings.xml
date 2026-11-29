@@ -6,7 +6,12 @@
     <string name="home_status_waiting">AGUARDANDO</string>
     <string name="home_status_ready">PRONTO</string>
     <string name="home_waiting_title">Conecte seu telefone</string>
-    <string name="home_waiting_detail">O botão Start aparece quando o USB ou Wi-Fi estiver pronto.</string>
+    <string name="home_waiting_detail">Conecte o cabo USB ou o hotspot do celular. Se o celular já está conectado, toque em Recuperar USB.</string>
+    <string name="home_allow_usb">PERMITIR USB</string>
+    <string name="home_permission_needed_title">Confirme o acesso ao celular</string>
+    <string name="home_permission_needed_detail">Toque em OK no aviso do Android. Se ele não apareceu, toque em Permitir USB.</string>
+    <string name="home_usb_lost_title">O celular desconectou</string>
+    <string name="home_usb_lost_detail">Reconecte o cabo USB. Se não voltar, toque em Recuperar USB.</string>
     <string name="home_ready_title">Pronto para iniciar</string>
     <string name="home_ready_detail">O USB está preparado. Pressione Iniciar para abrir o Android Auto.</string>
     <string name="home_usb_waiting">USB aguardando</string>
