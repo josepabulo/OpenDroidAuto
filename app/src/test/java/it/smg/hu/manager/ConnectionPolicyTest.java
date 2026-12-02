@@ -318,5 +318,9 @@ public class ConnectionPolicyTest {
         assertTrue(policy.claimSslRecovery());
         policy.usbDeviceLost();
         assertTrue(policy.claimSslRecovery());
+
+        policy.failed("modeUSB");
+        assertTrue(policy.prepareRetry("modeUSB"));
+        assertTrue(policy.claimSslRecovery());
     }
 }

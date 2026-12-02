@@ -109,6 +109,9 @@ public class USBManager {
             return;
         }
         boolean isAoap = checkAOAPDevice(device);
+        boolean isPhoneCandidate = isAoap || UsbAccessoryIds.maybeSupportsAoap(device);
+        boolean usbErrorActive = isUsbErrorActive();
+        boolean clearError = false;
         long now = SystemClock.elapsedRealtime();
         synchronized (deviceLock_) {
             if (recoveryInProgress_ || aoapSwitching_) {
@@ -118,16 +121,25 @@ public class USBManager {
                 if (Log.isInfo()) Log.i(TAG, "Ignoring transient reset AOAP device " + device.getDeviceId());
                 return;
             }
-        }
-        if (isUsbErrorActive()) {
-            // Preserve the visible error and RECUPERAR USB action until the user
-            // explicitly triggers recovery or physically unplugs the cable.
-            if (isAoap || UsbAccessoryIds.maybeSupportsAoap(device)) {
-                synchronized (deviceLock_) {
-                    lastDevice_ = device;
+            if (usbErrorActive) {
+                int lastDeviceId = lastDevice_ == null ? -1 : lastDevice_.getDeviceId();
+                clearError = sessionTracker_.shouldClearUsbErrorOnAttach(
+                        device.getDeviceId(), lastDeviceId, isPhoneCandidate, now);
+                if (!clearError) {
+                    // Preserve the visible error during a teardown reset or duplicate attach
+                    // so RECUPERAR USB stays actionable without looping.
+                    if (isPhoneCandidate) {
+                        lastDevice_ = device;
+                    }
+                    return;
                 }
             }
-            return;
+        }
+        if (clearError) {
+            if (Log.isInfo()) Log.i(TAG, "USB replug cleared error id=" + device.getDeviceId()
+                    + " pid=0x" + Integer.toHexString(device.getProductId()));
+            ConnectionManager.instance().prepareRetry("modeUSB",
+                    ctx_.getString(R.string.connection_usb_detected));
         }
         if (usbManager_.hasPermission(device)) {
             handleUsbAttached(device);

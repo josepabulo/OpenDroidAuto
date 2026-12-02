@@ -41,6 +41,12 @@ final class UsbSessionTracker {
         return isAoap && isWithinResetWindow(nowMs) && deviceId != verifiedFreshAoapDeviceId;
     }
 
+    boolean shouldClearUsbErrorOnAttach(int deviceId, int lastDeviceId, boolean isPhoneCandidate, long nowMs) {
+        return isPhoneCandidate
+                && !isWithinResetWindow(nowMs)
+                && (lastDeviceId == -1 || lastDeviceId != deviceId);
+    }
+
     void clearResetWindow() {
         recentResetDeviceId = -1;
         recentResetUntilMs = 0L;

@@ -127,6 +127,7 @@ public final class ConnectionPolicy {
         if (state != ConnectionState.ERROR) {
             return false;
         }
+        sslRecoveryUsed = false;
         if (connectionMode != null && !connectionMode.isEmpty()) {
             mode = connectionMode;
         }
