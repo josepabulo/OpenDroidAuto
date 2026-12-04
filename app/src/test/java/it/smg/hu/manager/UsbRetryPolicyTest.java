@@ -15,6 +15,7 @@ public class UsbRetryPolicyTest {
         assertEquals(400L, UsbRetryPolicy.POST_RESET_AOAP_STABILITY_MS);
         assertEquals(300L, UsbRetryPolicy.MTP_SETTLE_MS);
         assertEquals(3000L, UsbRetryPolicy.SESSION_RESET_WINDOW_MS);
+        assertEquals(15_000L, UsbRetryPolicy.PERMISSION_TIMEOUT_MS);
     }
 
     @Test

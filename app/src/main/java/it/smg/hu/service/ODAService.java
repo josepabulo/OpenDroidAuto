@@ -19,6 +19,7 @@ import it.smg.hu.R;
 import it.smg.hu.config.Settings;
 import it.smg.hu.manager.HondaConnectManager;
 import it.smg.hu.manager.ConnectionManager;
+import it.smg.hu.manager.ConnectionState;
 import it.smg.hu.manager.USBManager;
 import it.smg.hu.manager.WIFIManager;
 import it.smg.hu.projection.InputDevice;
@@ -42,6 +43,7 @@ public class ODAService extends Service implements IAndroidAutoEntityEventHandle
 
     private static final String TAG = "ODAService";
     private static final long SHUTDOWN_TIMEOUT_MS = 2000L;
+    private static final long CONNECT_TIMEOUT_MS = 10_000L;
 
     private final IBinder mBinder = new ServiceBinder();
 
@@ -74,6 +76,37 @@ public class ODAService extends Service implements IAndroidAutoEntityEventHandle
                 ConnectionManager.instance().userExited(getString(R.string.connection_user_stopped));
                 stop();
             }
+        }
+    };
+
+    private final Runnable connectTimeout_ = new Runnable() {
+        @Override
+        public void run() {
+            String mode;
+            synchronized (entityLock_) {
+                if (!starting_.get() || isRunning_ || androidAutoEntity_ != null
+                        || stopRequested_ || shutdownRequested_ || stopping_.get()) {
+                    return;
+                }
+                if (ConnectionManager.instance().state() != ConnectionState.CONNECTING) {
+                    return;
+                }
+                stopRequested_ = true;
+                mode = currentMode_;
+            }
+            if (Log.isWarn()) Log.w(TAG, "session connect timed out in mode=" + mode);
+            errorQuit_ = true;
+            String reason;
+            if (MODE_WIFI.equals(mode)) {
+                String ip = wifiManager_ != null ? wifiManager_.getIpAddress() : null;
+                reason = getString(R.string.connection_wifi_endpoint_error, ip != null ? ip : "");
+            } else {
+                reason = getString(R.string.connection_usb_unavailable);
+            }
+            ConnectionManager.instance().failed(mode, reason);
+            // Close PlayerActivity immediately even if stop() defers USB teardown to startThread.
+            localBroadcastManager_.sendBroadcast(new Intent(ODAService.STOP_ACTION));
+            stop();
         }
     };
 
@@ -118,6 +151,8 @@ public class ODAService extends Service implements IAndroidAutoEntityEventHandle
         errorQuit_ = false;
         autoRecoverUsb_ = false;
         ConnectionManager.instance().connecting(MODE_USB, getString(R.string.connection_usb_connecting));
+        mainHandler_.removeCallbacks(connectTimeout_);
+        mainHandler_.postDelayed(connectTimeout_, CONNECT_TIMEOUT_MS);
         Thread startThread = new Thread(() -> {
             Looper.prepare();
             LibUsbDevice openedDevice = null;
@@ -213,6 +248,9 @@ public class ODAService extends Service implements IAndroidAutoEntityEventHandle
                 }
                 if (Log.isInfo()) Log.i(TAG, "start usb thead completed");
             } finally {
+                if (mainHandler_ != null) {
+                    mainHandler_.removeCallbacks(connectTimeout_);
+                }
                 synchronized (entityLock_) {
                     usbStartInProgress_ = false;
                 }
@@ -236,6 +274,8 @@ public class ODAService extends Service implements IAndroidAutoEntityEventHandle
         errorQuit_ = false;
         autoRecoverUsb_ = false;
         ConnectionManager.instance().connecting(MODE_WIFI, getString(R.string.connection_wifi_connecting));
+        mainHandler_.removeCallbacks(connectTimeout_);
+        mainHandler_.postDelayed(connectTimeout_, CONNECT_TIMEOUT_MS);
         Thread startThread = new Thread(() -> {
             Looper.prepare();
 
@@ -315,6 +355,9 @@ public class ODAService extends Service implements IAndroidAutoEntityEventHandle
                 notifyUser(reason);
                 runNativeQuitOnMainThread(this::stop);
             } finally {
+                if (mainHandler_ != null) {
+                    mainHandler_.removeCallbacks(connectTimeout_);
+                }
                 starting_.set(false);
             }
         });
@@ -400,6 +443,7 @@ public class ODAService extends Service implements IAndroidAutoEntityEventHandle
         }
         if (mainHandler_ != null) {
             mainHandler_.removeCallbacks(shutdownTimeout_);
+            mainHandler_.removeCallbacks(connectTimeout_);
         }
 
         // The native teardown is not reentrant, and stop() arrives from the UI

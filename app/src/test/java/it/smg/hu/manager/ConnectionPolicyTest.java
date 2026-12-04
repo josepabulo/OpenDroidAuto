@@ -323,4 +323,17 @@ public class ConnectionPolicyTest {
         assertTrue(policy.prepareRetry("modeUSB"));
         assertTrue(policy.claimSslRecovery());
     }
+
+    @Test
+    public void loadingTimeoutsTransitionToActionableStates() {
+        ConnectionPolicy policy = new ConnectionPolicy();
+        policy.permissionPending();
+        assertTrue(policy.usbPermissionNeeded());
+        assertEquals(ConnectionState.USB_PERMISSION_NEEDED, policy.state());
+
+        policy.connecting("modeUSB");
+        policy.failed("modeUSB");
+        assertEquals(ConnectionState.ERROR, policy.state());
+        assertEquals("modeUSB", policy.mode());
+    }
 }

@@ -7,6 +7,7 @@ final class UsbRetryPolicy {
     static final long POST_RESET_AOAP_STABILITY_MS = 400L;
     static final long MTP_SETTLE_MS = 300L;
     static final long SESSION_RESET_WINDOW_MS = 3000L;
+    static final long PERMISSION_TIMEOUT_MS = 15_000L;
 
     private UsbRetryPolicy() {}
 

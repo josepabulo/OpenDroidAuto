@@ -57,6 +57,7 @@ public class USBManager {
     private volatile UsbDevice lastDevice_;
     private int attachedDeviceId_ = -1;
     private int pendingPermissionDeviceId_ = -1;
+    private Runnable permissionTimeoutRunnable_;
     private int aoapSourceDeviceId_ = -1;
     private int aoapOperationId_;
     private boolean aoapSwitching_;
@@ -230,7 +231,7 @@ public class USBManager {
     public void onUsbPermissionResult(UsbDevice device, boolean granted) {
         synchronized (deviceLock_) {
             if (device == null || pendingPermissionDeviceId_ == device.getDeviceId()) {
-                pendingPermissionDeviceId_ = -1;
+                clearPendingPermissionLocked();
             }
         }
         if (Log.isInfo()) Log.i(TAG, "USB permission result id="
@@ -333,7 +334,7 @@ public class USBManager {
         synchronized (deviceLock_) {
             int deviceId = device.getDeviceId();
             if (pendingPermissionDeviceId_ == deviceId) {
-                pendingPermissionDeviceId_ = -1;
+                clearPendingPermissionLocked();
             }
             if (aoapSwitching_ && aoapSourceDeviceId_ == deviceId) {
                 expectedAoapReenumeration = true;
@@ -377,13 +378,19 @@ public class USBManager {
 
     private void requestPermission(UsbDevice device) {
         int deviceId = device.getDeviceId();
+        final Runnable[] timeoutHolder = new Runnable[1];
+        final Runnable timeoutTask = () -> onUsbPermissionTimeout(deviceId, timeoutHolder[0]);
+        timeoutHolder[0] = timeoutTask;
         synchronized (deviceLock_) {
             if (pendingPermissionDeviceId_ == deviceId) {
                 return;
             }
+            clearPendingPermissionLocked();
             pendingPermissionDeviceId_ = deviceId;
+            permissionTimeoutRunnable_ = timeoutTask;
             // Lets a detach of this node be recognised while the prompt is open.
             lastDevice_ = device;
+            mainHandler_.postDelayed(timeoutTask, UsbRetryPolicy.PERMISSION_TIMEOUT_MS);
         }
 
         if (Log.isDebug()) Log.d(TAG, "Request permission for USB device " + deviceId);
@@ -396,12 +403,50 @@ public class USBManager {
             usbManager_.requestPermission(device, pendingIntent);
         } catch (RuntimeException error) {
             synchronized (deviceLock_) {
-                if (pendingPermissionDeviceId_ == deviceId) {
-                    pendingPermissionDeviceId_ = -1;
+                if (pendingPermissionDeviceId_ == deviceId && permissionTimeoutRunnable_ == timeoutTask) {
+                    clearPendingPermissionLocked();
                 }
             }
             Log.e(TAG, "Unable to request USB permission", error);
             ConnectionManager.instance().failed("modeUSB", ctx_.getString(R.string.connection_usb_permission_device_error));
+        }
+    }
+
+    private void onUsbPermissionTimeout(int deviceId, Runnable expectedTask) {
+        synchronized (deviceLock_) {
+            if (pendingPermissionDeviceId_ != deviceId || permissionTimeoutRunnable_ != expectedTask) {
+                return;
+            }
+            clearPendingPermissionLocked();
+        }
+        if (ConnectionManager.instance().state() != ConnectionState.PERMISSION_PENDING) {
+            return;
+        }
+        UsbDevice current = findDeviceById(deviceId);
+        if (current == null) {
+            synchronized (deviceLock_) {
+                if (lastDevice_ != null && lastDevice_.getDeviceId() == deviceId) {
+                    lastDevice_ = null;
+                }
+            }
+            if (Log.isWarn()) Log.w(TAG, "USB permission timed out and device left id=" + deviceId);
+            ConnectionManager.instance().usbDeviceLost(ctx_.getString(R.string.connection_usb_disconnected));
+            return;
+        }
+        if (usbManager_.hasPermission(current)) {
+            if (Log.isInfo()) Log.i(TAG, "USB permission already granted on timeout id=" + deviceId);
+            handleUsbAttached(current);
+            return;
+        }
+        if (Log.isWarn()) Log.w(TAG, "USB permission timed out id=" + deviceId);
+        ConnectionManager.instance().usbPermissionNeeded(ctx_.getString(R.string.home_permission_needed_detail));
+    }
+
+    private void clearPendingPermissionLocked() {
+        pendingPermissionDeviceId_ = -1;
+        if (permissionTimeoutRunnable_ != null) {
+            mainHandler_.removeCallbacks(permissionTimeoutRunnable_);
+            permissionTimeoutRunnable_ = null;
         }
     }
 
@@ -529,7 +574,7 @@ public class USBManager {
             invalidateAoapOperationLocked();
             closeUsbDeviceLocked();
             lastDevice_ = device;
-            pendingPermissionDeviceId_ = -1;
+            clearPendingPermissionLocked();
             attachedDevice = libUsb_.createDevice(device, usbManager_);
         }
 
@@ -677,7 +722,7 @@ public class USBManager {
                 // Keep lastDevice_ on error so a subsequent physical cable unplug is still
                 // matched by onUsbDetached() and clears ERROR back to IDLE.
                 lastDevice_ = keepErrorState ? sessionDevice.originalDevice() : null;
-                pendingPermissionDeviceId_ = -1;
+                clearPendingPermissionLocked();
             }
         }
         if (autoRecover) {
@@ -699,7 +744,7 @@ public class USBManager {
             invalidateAoapOperationLocked();
             invalidateRecoveryOperationLocked();
             closeUsbDeviceLocked();
-            pendingPermissionDeviceId_ = -1;
+            clearPendingPermissionLocked();
             recoveryInProgress_ = true;
             recoveryDeviceId_ = excludedDeviceId;
             operationId = recoveryOperationId_;
@@ -735,7 +780,7 @@ public class USBManager {
             invalidateAoapOperationLocked();
             invalidateRecoveryOperationLocked();
             closeUsbDeviceLocked();
-            pendingPermissionDeviceId_ = -1;
+            clearPendingPermissionLocked();
             recoveryInProgress_ = true;
             operationId = recoveryOperationId_;
         }
